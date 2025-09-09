@@ -1,0 +1,93 @@
+services:
+  # ZooKeeper
+  zookeeper:
+    image: zookeeper:3.9
+    container_name: zookeeper
+    ports:
+      - "2181:2181"
+    healthcheck:
+      test: ["CMD", "zkServer.sh", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # MongoDB
+  mongo:
+    image: mongo:6
+    container_name: mongo
+    restart: always
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis (single instance for caching)
+  redis:
+    image: redis:7.2
+    container_name: redis
+    command: ["redis-server", "--requirepass", "supersecret"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "supersecret", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Write-Service (2 replicas)
+  write-service:
+    build: ./services/write-service
+    environment:
+      - ZK_HOST=zookeeper:2181
+      - MONGO_URI=mongodb://mongo:27017/urlshortener
+      - REDIS_URI=redis://:supersecret@redis:6379
+      - PORT=4000
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    expose:
+      - "4000"
+    deploy:
+      replicas: 2   # 2 containers for write-service
+      restart_policy:
+        condition: on-failure
+
+  # Read-Service (3 replicas)
+  read-service:
+    build: ./services/read-service
+    environment:
+      - MONGO_URI=mongodb://mongo:27017/urlshortener
+      - REDIS_URI=redis://:supersecret@redis:6379
+      - PORT=5000
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    expose:
+      - "5000"
+    deploy:
+      replicas: 3   # 3 containers for read-service
+      restart_policy:
+        condition: on-failure
+
+  # NGINX Load Balancer
+  nginx:
+    build: ./nginx
+    ports:
+      - "80:80"
+    depends_on:
+      - write-service
+      - read-service
+
+volumes:
+  mongo-data:
