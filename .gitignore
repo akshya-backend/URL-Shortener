@@ -1,2 +1,4 @@
 services/write-service/node_modules/
 services/read-service/node_modules/
+service/auth-service/node_modules/
+frontend/node_modules
